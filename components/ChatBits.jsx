@@ -119,6 +119,48 @@ export function VoicePlayer({ src }) {
   );
 }
 
+/* ---------- document card ---------- */
+export function DocMsg({ src, name }) {
+  const fname = name || src.split("/").pop() || "document";
+  const ext = (fname.includes(".") ? fname.split(".").pop() : "file").toUpperCase();
+  return (
+    <a
+      href={src}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      style={{
+        display: "flex", alignItems: "center", gap: 10, textDecoration: "none",
+        background: "rgba(127,127,127,.14)", color: "inherit", borderRadius: 10,
+        padding: "8px 10px", minWidth: 200, maxWidth: 280,
+      }}
+    >
+      <span
+        style={{
+          width: 38, height: 38, borderRadius: 8, flexShrink: 0, background: "#25d366",
+          color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17,
+        }}
+      >
+        <i className={`fas ${ext === "PDF" ? "fa-file-pdf" : "fa-file"}`} />
+      </span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span
+          style={{
+            display: "block", fontSize: 14, fontWeight: 600,
+            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          }}
+        >
+          {fname}
+        </span>
+        <span style={{ display: "block", fontSize: 11.5, opacity: 0.75, marginTop: 1 }}>
+          {ext} · Tap to open
+        </span>
+      </span>
+      <i className="fas fa-arrow-up-right-from-square" style={{ fontSize: 12, opacity: 0.7, flexShrink: 0 }} />
+    </a>
+  );
+}
+
 /* ---------- call event row ---------- */
 export function CallEventRow({ message, createdAt, viewer, onDelete }) {
   const info = callInfo(message);
@@ -224,7 +266,23 @@ export function MediaComposer({ kind, file, onSend, onCancel, sending }) {
         </button>
       </div>
       <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: "90vw", maxHeight: "60vh" }}>
-        {kind === "video" ? (
+        {kind === "doc" ? (
+          <div
+            style={{
+              display: "flex", alignItems: "center", gap: 12, background: "#233138",
+              borderRadius: 12, padding: "16px 20px", color: "#fff", maxWidth: "80vw",
+            }}
+          >
+            <i
+              className={`fas ${/\.pdf$/i.test(file.name || "") ? "fa-file-pdf" : "fa-file"}`}
+              style={{ fontSize: 34, color: "#25d366", flexShrink: 0 }}
+            />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 15, fontWeight: 600, wordBreak: "break-all" }}>{file.name}</div>
+              <div style={{ fontSize: 12, opacity: 0.7, marginTop: 3 }}>{fmtSize(file.size)}</div>
+            </div>
+          </div>
+        ) : kind === "video" ? (
           <video src={url} controls playsInline style={{ maxWidth: "100%", maxHeight: "55vh", borderRadius: 8 }} />
         ) : (
           <img src={url} alt="" style={{ maxWidth: "100%", maxHeight: "55vh", borderRadius: 8 }} />
@@ -267,17 +325,17 @@ export function MediaComposer({ kind, file, onSend, onCancel, sending }) {
 }
 
 /* ---------- drag & drop / paste media (same limits as the send-media APIs) ---------- */
-export const MEDIA_LIMITS = { image: 5 * 1024 * 1024, video: 50 * 1024 * 1024 };
+export const MEDIA_LIMITS = { image: 5 * 1024 * 1024, video: 50 * 1024 * 1024, doc: 20 * 1024 * 1024 };
+
+export const fmtSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
 
 export function splitMedia(files) {
   const items = [];
   const errors = [];
   for (const f of files || []) {
-    const kind = f.type?.startsWith("image/") ? "image" : f.type?.startsWith("video/") ? "video" : null;
-    if (!kind) {
-      errors.push(`${f.name || "File"}: not an image or video`);
-      continue;
-    }
+    /* image/* → image, video/* → video, everything else → doc (no allowlist —
+       browsers report MIMEs inconsistently) */
+    const kind = f.type?.startsWith("image/") ? "image" : f.type?.startsWith("video/") ? "video" : "doc";
     if (f.size > MEDIA_LIMITS[kind]) {
       errors.push(`${f.name || "File"}: ${kind} over ${MEDIA_LIMITS[kind] / 1024 / 1024}MB`);
       continue;
@@ -346,7 +404,7 @@ export function DropOverlay() {
         }}
       >
         <i className="fas fa-images" style={{ fontSize: 46, color: "#25d366" }} />
-        <div style={{ fontSize: 18, fontWeight: 600 }}>Drop images or videos to send</div>
+        <div style={{ fontSize: 18, fontWeight: 600 }}>Drop images, videos or files to send</div>
         <div style={{ fontSize: 13, color: "#aebac1" }}>Preview opens before sending</div>
       </div>
     </div>
