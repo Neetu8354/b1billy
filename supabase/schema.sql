@@ -32,6 +32,8 @@ create table if not exists sg_messages (
   image text,
   audio_file text,
   video_file text,
+  doc_file text,
+  doc_name text,
   type text default 'text',
   reply_to jsonb,
   link_preview jsonb,

@@ -224,7 +224,29 @@ export function MediaComposer({ kind, file, onSend, onCancel, sending }) {
         </button>
       </div>
       <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: "90vw", maxHeight: "60vh" }}>
-        {kind === "video" ? (
+        {kind === "doc" ? (
+          <div
+            style={{
+              background: "rgba(127,127,127,.14)", borderRadius: 12, padding: "16px 20px",
+              display: "flex", alignItems: "center", gap: 14, color: "#fff", minWidth: 240,
+            }}
+          >
+            <div
+              style={{
+                width: 48, height: 48, borderRadius: 10, background: "#c23a10", flexShrink: 0,
+                display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20,
+              }}
+            >
+              <i className={`fas ${/\.pdf$/i.test(file.name || "") ? "fa-file-pdf" : "fa-file"}`} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 320 }}>
+                {file.name}
+              </div>
+              <div style={{ fontSize: 12, color: "#aebac1" }}>{fmtSize(file.size)}</div>
+            </div>
+          </div>
+        ) : kind === "video" ? (
           <video src={url} controls playsInline style={{ maxWidth: "100%", maxHeight: "55vh", borderRadius: 8 }} />
         ) : (
           <img src={url} alt="" style={{ maxWidth: "100%", maxHeight: "55vh", borderRadius: 8 }} />
@@ -267,56 +289,34 @@ export function MediaComposer({ kind, file, onSend, onCancel, sending }) {
 }
 
 /* ---------- drag & drop / paste media (same limits as the send-media APIs) ---------- */
-export const MEDIA_LIMITS = { image: 5 * 1024 * 1024, video: 50 * 1024 * 1024 };
+export const MEDIA_LIMITS = { image: 5 * 1024 * 1024, video: 200 * 1024 * 1024, doc: 20 * 1024 * 1024 };
 
+const fmtSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+
+/* WhatsApp-style: image/* → "image", video/* → "video", EVERYTHING else
+   → "doc" (odd/empty MIME reports and any extension all work) */
 export function splitMedia(files) {
   const items = [];
-  const errors = [];
-  for (const f of files || []) {
-    const kind = f.type?.startsWith("image/") ? "image" : f.type?.startsWith("video/") ? "video" : null;
-    if (!kind) {
-      errors.push(`${f.name || "File"}: not an image or video`);
-      continue;
-    }
+  let error = null;
+  for (const f of Array.from(files || [])) {
+    const kind = f.type?.startsWith("image/") ? "image" : f.type?.startsWith("video/") ? "video" : "doc";
     if (f.size > MEDIA_LIMITS[kind]) {
-      errors.push(`${f.name || "File"}: ${kind} over ${MEDIA_LIMITS[kind] / 1024 / 1024}MB`);
+      error = kind === "image" ? "Image > 5MB" : kind === "video" ? "Video > 200MB" : "Document > 20MB";
       continue;
     }
     items.push({ kind, file: f });
   }
-  return { items, error: errors.join(" · ") || null };
+  return { items, error };
 }
 
-/* depth counter so child-element dragenter/leave noise doesn't flicker the veil */
+/* depth counter stops child dragenter/leave flicker; Files-only;
+   window-level preventDefault so an outside drop can't navigate the page */
 export function useFileDrop(onFiles) {
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
+  const cb = useRef(onFiles);
+  cb.current = onFiles;
   const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
-  const dropProps = {
-    onDragEnter: (e) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      depth.current += 1;
-      setDragging(true);
-    },
-    onDragOver: (e) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
-    },
-    onDragLeave: (e) => {
-      if (!hasFiles(e)) return;
-      depth.current = Math.max(0, depth.current - 1);
-      if (!depth.current) setDragging(false);
-    },
-    onDrop: (e) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      depth.current = 0;
-      setDragging(false);
-      onFiles(e.dataTransfer.files);
-    },
-  };
   useEffect(() => {
     const stop = (e) => e.preventDefault();
     window.addEventListener("dragover", stop);
@@ -326,6 +326,12 @@ export function useFileDrop(onFiles) {
       window.removeEventListener("drop", stop);
     };
   }, []);
+  const dropProps = {
+    onDragEnter: (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth.current += 1; setDragging(true); },
+    onDragOver: (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; },
+    onDragLeave: (e) => { if (!hasFiles(e)) return; depth.current = Math.max(0, depth.current - 1); if (depth.current === 0) setDragging(false); },
+    onDrop: (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth.current = 0; setDragging(false); if (e.dataTransfer.files?.length) cb.current(e.dataTransfer.files); },
+  };
   return { dragging, dropProps };
 }
 
@@ -340,16 +346,51 @@ export function DropOverlay() {
     >
       <div
         style={{
-          border: "3px dashed #25d366", borderRadius: 18, padding: "40px 54px",
+          border: "3px dashed #ff5a2e", borderRadius: 20, padding: "34px 44px",
           background: "rgba(17,27,33,.88)", color: "#fff", textAlign: "center",
           display: "flex", flexDirection: "column", alignItems: "center", gap: 10,
         }}
       >
-        <i className="fas fa-images" style={{ fontSize: 46, color: "#25d366" }} />
-        <div style={{ fontSize: 18, fontWeight: 600 }}>Drop images or videos to send</div>
+        <i className="fas fa-images" style={{ fontSize: 44, color: "#ff5a2e" }} />
+        <div style={{ fontSize: 18, fontWeight: 700 }}>Drop images, videos or files to send</div>
         <div style={{ fontSize: 13, color: "#aebac1" }}>Preview opens before sending</div>
       </div>
     </div>
+  );
+}
+
+/* ---------- document message card ---------- */
+export function DocMsg({ src, name }) {
+  const fname = name || (src || "").split("/").pop() || "document";
+  const ext = (fname.split(".").pop() || "").toUpperCase();
+  return (
+    <a
+      href={src}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      style={{
+        display: "flex", alignItems: "center", gap: 10, marginTop: 4, padding: "8px 10px",
+        background: "rgba(127,127,127,.14)", color: "inherit", borderRadius: 10,
+        minWidth: 200, maxWidth: 280, textDecoration: "none",
+      }}
+    >
+      <div
+        style={{
+          width: 38, height: 38, borderRadius: 8, background: "#c23a10", color: "#fff", flexShrink: 0,
+          display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16,
+        }}
+      >
+        <i className={`fas ${ext === "PDF" ? "fa-file-pdf" : "fa-file"}`} />
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          {fname}
+        </div>
+        <div style={{ fontSize: 11, opacity: 0.7 }}>{ext ? `${ext} · ` : ""}Tap to open</div>
+      </div>
+      <i className="fas fa-arrow-up-right-from-square" style={{ fontSize: 11, opacity: 0.6, flexShrink: 0 }} />
+    </a>
   );
 }
 

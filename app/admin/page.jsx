@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CALL_CSS, CallOverlay, useVoiceCall } from "@/components/CallUI";
 import {
   Tick, MsgText, StickerMsg, VoicePlayer, CallEventRow, EmojiGrid, StickerPicker, ImageViewer,
-  MediaComposer, MEDIA_LIMITS, splitMedia, useFileDrop, DropOverlay,
+  MediaComposer, splitMedia, useFileDrop, DropOverlay, DocMsg,
 } from "@/components/ChatBits";
 import { api, fmtTime, fmtDay, fmtAgo, sfx, isSticker, callInfo, avatarFor, subscribePush, downloadContact } from "@/lib/client";
 
@@ -170,6 +170,7 @@ html, body { height:100%; overscroll-behavior:none; }
 .wa-ia-btn.mic { color:#e74c3c; }
 .wa-ia-btn.attach { color:#3498db; }
 .wa-ia-btn.video { color:#9b59b6; }
+.wa-ia-btn.doc { color:#16a085; }
 .wa-ia-btn.recording { background:#e74c3c; color:#fff; animation:waPulse 1s infinite; }
 @keyframes waPulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.08)} }
 .wa-rec-bar { position:fixed; bottom:76px; left:50%; transform:translateX(-50%); background:#e74c3c; color:#fff; padding:10px 20px; border-radius:24px; font-size:13px; font-weight:600; display:flex; align-items:center; gap:10px; z-index:100; }
@@ -342,6 +343,7 @@ function Console() {
   const taRef = useRef(null);
   const imgRef = useRef(null);
   const vidRef = useRef(null);
+  const docRef = useRef(null);
   const typingTimer = useRef(null);
   const typingSent = useRef(0);
   const toastTimer = useRef(null);
@@ -520,10 +522,57 @@ function Console() {
     if (el) { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 100) + "px"; }
   };
 
-  /* XHR (not fetch) so uploads show real progress in the wa-up-bar */
-  const uploadMedia = (kind, file, caption) => {
+  /* XHR (not fetch) so uploads show real progress in the wa-up-bar.
+     Sign first — the browser PUTs bytes straight to storage so app-server
+     body limits can't kill big files; multipart stays as the fallback. */
+  const uploadMedia = async (kind, file, caption) => {
     if (!file || !sel) return;
     setUpload({ label: kind === "audio" ? "Sending voice…" : "Uploading…", pct: 0 });
+    const sign = await fetch("/api/storage/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, mime: file.type, name: file.name, size: file.size }),
+    }).then((r) => r.json()).catch(() => null);
+    if (sign?.success && sign.signedUrl) sendMediaSigned(kind, file, caption, sign);
+    else sendMediaMultipart(kind, file, caption);
+  };
+
+  const sendMediaSigned = (kind, file, caption, sign) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", sign.signedUrl);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    if (sign.provider !== "b2") xhr.setRequestHeader("x-upsert", "true"); // supabase-only
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) setUpload((u) => u && { ...u, pct: Math.round((e.loaded / e.total) * 96) });
+    };
+    xhr.onload = async () => {
+      if (xhr.status < 200 || xhr.status >= 300) return sendMediaMultipart(kind, file, caption);
+      setUpload((u) => u && { ...u, pct: 98 });
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("stored_name", sign.name);
+      if (sign.provider) fd.append("provider", sign.provider);
+      fd.append("caption", caption || "");
+      fd.append("userId", String(sel));
+      if (kind === "doc") fd.append("doc_name", file.name || "document");
+      if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
+      const r = await api("/api/admin/send-media", { method: "POST", body: fd });
+      if (r.data?.success) {
+        setMsgsMap((m) => {
+          const l = m[sel] || [];
+          return l.some((x) => x.id === r.data.message.id) ? m : { ...m, [sel]: [...l, r.data.message] };
+        });
+        setReplyTo(null);
+        sfx.msgOut();
+        setTimeout(() => { const el = mainRef.current; if (el) el.scrollTop = el.scrollHeight; }, 40);
+      } else showToast(r.data?.error || "Send failed", "error");
+      setTimeout(() => setUpload(null), 300);
+    };
+    xhr.onerror = () => sendMediaMultipart(kind, file, caption);
+    xhr.send(file);
+  };
+
+  const sendMediaMultipart = (kind, file, caption) => {
     const fd = new FormData();
     fd.append("kind", kind);
     fd.append("file", file);
@@ -577,12 +626,6 @@ function Console() {
   const { dragging, dropProps } = useFileDrop((files) => {
     if (selRef.current) openMedia(files);
   });
-
-  const pickFile = (kind, file) => {
-    if (!file || !sel) return;
-    if (file.size > MEDIA_LIMITS[kind]) return showToast(kind === "image" ? "Image > 5MB" : "Video > 50MB", "error");
-    setComposer({ kind, file });
-  };
 
   const saveContact = async () => {
     const u = saveFor;
@@ -685,7 +728,7 @@ function Console() {
         continue;
       }
       const sticker = isSticker(m.message);
-      const plain = m.message && !sticker && !m.image && !m.video_file && !m.audio_file;
+      const plain = m.message && !sticker && !m.image && !m.video_file && !m.audio_file && !m.doc_file;
       const replySrc = m.reply_to != null ? msgs.find((x) => x.id === m.reply_to) : null;
       out.push(
         <div key={m.id} className={`wa-msg-row ${side} ${tail ? "tail" : ""}`}>
@@ -708,6 +751,7 @@ function Console() {
             {m.image ? <img className="wa-img" src={m.image} alt="" onClick={(e) => { e.stopPropagation(); setViewer({ src: m.image, caption: m.message }); }} /> : null}
             {m.video_file ? <video className="wa-vid" controls preload="metadata" playsInline src={m.video_file} /> : null}
             {m.audio_file ? <VoicePlayer src={m.audio_file} /> : null}
+            {m.doc_file ? <DocMsg src={m.doc_file} name={m.doc_name} /> : null}
             <div className="wa-meta">
               {m.edited_at ? <span className="wa-edited">edited</span> : null}
               <span suppressHydrationWarning>{fmtTime(m.created_at)}</span>
@@ -896,6 +940,9 @@ function Console() {
                   <button className="wa-ia-btn video" title="Video" onClick={() => vidRef.current?.click()}>
                     <i className="fas fa-video" />
                   </button>
+                  <button className="wa-ia-btn doc" title="Document" onClick={() => docRef.current?.click()}>
+                    <i className="fas fa-file" />
+                  </button>
                 </div>
                 <div className="wa-input-wrap">
                   <textarea
@@ -921,8 +968,9 @@ function Console() {
                   <i className={`fas ${sending ? "fa-spinner fa-spin" : "fa-paper-plane"}`} />
                 </button>
               </div>
-              <input ref={imgRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pickFile("image", f); }} />
-              <input ref={vidRef} type="file" accept="video/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pickFile("video", f); }} />
+              <input ref={imgRef} type="file" accept="image/*" hidden onChange={(e) => { if (e.target.files?.length) openMedia(e.target.files); e.target.value = ""; }} />
+              <input ref={vidRef} type="file" accept="video/*" hidden onChange={(e) => { if (e.target.files?.length) openMedia(e.target.files); e.target.value = ""; }} />
+              <input ref={docRef} type="file" accept="*/*" hidden onChange={(e) => { if (e.target.files?.length) openMedia(e.target.files); e.target.value = ""; }} />
 
               {composer && (
                 <MediaComposer
@@ -1012,5 +1060,6 @@ function prev(m) {
   if (m.image) return "📷 Photo";
   if (m.video_file) return "🎥 Video";
   if (m.audio_file) return "🎤 Voice message";
+  if (m.doc_file) return "📄 Document";
   return m.message || "";
 }
