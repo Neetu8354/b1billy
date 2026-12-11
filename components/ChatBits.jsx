@@ -119,6 +119,48 @@ export function VoicePlayer({ src }) {
   );
 }
 
+/* ---------- document card ---------- */
+export function DocMsg({ src, name }) {
+  const fname = name || src.split("/").pop() || "document";
+  const ext = (fname.includes(".") ? fname.split(".").pop() : "file").toUpperCase();
+  return (
+    <a
+      href={src}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      style={{
+        display: "flex", alignItems: "center", gap: 10, textDecoration: "none",
+        background: "rgba(127,127,127,.14)", color: "inherit", borderRadius: 10,
+        padding: "8px 10px", minWidth: 200, maxWidth: 280,
+      }}
+    >
+      <span
+        style={{
+          width: 38, height: 38, borderRadius: 8, flexShrink: 0, background: "#25d366",
+          color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17,
+        }}
+      >
+        <i className={`fas ${ext === "PDF" ? "fa-file-pdf" : "fa-file"}`} />
+      </span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span
+          style={{
+            display: "block", fontSize: 14, fontWeight: 600,
+            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          }}
+        >
+          {fname}
+        </span>
+        <span style={{ display: "block", fontSize: 11.5, opacity: 0.75, marginTop: 1 }}>
+          {ext} · Tap to open
+        </span>
+      </span>
+      <i className="fas fa-arrow-up-right-from-square" style={{ fontSize: 12, opacity: 0.7, flexShrink: 0 }} />
+    </a>
+  );
+}
+
 /* ---------- call event row ---------- */
 export function CallEventRow({ message, createdAt, viewer, onDelete }) {
   const info = callInfo(message);

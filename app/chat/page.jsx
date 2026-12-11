@@ -6,7 +6,7 @@ import NotifyPrompt from "@/components/NotifyPrompt";
 import VisitBeacon from "@/components/VisitBeacon";
 import { CALL_CSS, CallOverlay, useVoiceCall } from "@/components/CallUI";
 import {
-  Tick, MsgText, StickerMsg, VoicePlayer, CallEventRow,
+  Tick, MsgText, StickerMsg, VoicePlayer, DocMsg, CallEventRow,
   EmojiGrid, StickerPicker, MediaComposer, Sheet, ImageViewer,
   splitMedia, useFileDrop, DropOverlay, DocMsg,
 } from "@/components/ChatBits";
